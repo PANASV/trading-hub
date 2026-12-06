@@ -122,7 +122,7 @@ public sealed class AppSettings
 {
     private static readonly string FilePath = Path.Combine(AppPaths.Root, "settings.json");
 
-    public string? TimeZoneId { get; set; }
+    public string? TimeZoneId { get; set; } = "America/New_York";
 
     /// <summary>Idioma de la interfaz: "auto" (el del sistema), "es", "en" o "zh". Se aplica al abrir la app.</summary>
     public string Language { get; set; } = TradingHub.Common.Loc.Auto;

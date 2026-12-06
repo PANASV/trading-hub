@@ -193,10 +193,25 @@ public sealed record WalletSignal(
                 sb.AppendLine($"名义金额: {FormatNotional(NotionalUsd)} ({FillCount} 笔聚合)");
             if (ClosedPnl != 0)
                 sb.AppendLine($"已实现盈亏: {(ClosedPnl >= 0 ? "+" : "")}${ClosedPnl:0.##}");
-            sb.Append($"时间(UTC): {TimeUtc:yyyy-MM-dd HH:mm:ss}");
+            var etTime = ToEasternTime(TimeUtc);
+            sb.Append($"时间(美东): {etTime:yyyy-MM-dd HH:mm:ss} ET");
             return sb.ToString();
         }
     }
+
+    private static readonly TimeZoneInfo EasternTz = ResolveEasternTz();
+
+    private static TimeZoneInfo ResolveEasternTz()
+    {
+        foreach (var id in new[] { "America/New_York", "Eastern Standard Time" })
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById(id); } catch { }
+        }
+        return TimeZoneInfo.Utc;
+    }
+
+    public static DateTime ToEasternTime(DateTime utc) =>
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), EasternTz);
 
     private static string FormatNotional(decimal usd)
     {

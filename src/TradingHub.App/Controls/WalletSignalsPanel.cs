@@ -654,7 +654,7 @@ internal sealed class WalletSignalsPanel : Border
         if (diff.TotalSeconds < 60) return "刚刚";
         if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes}分钟前";
         if (diff.TotalHours < 24) return $"{(int)diff.TotalHours}小时前";
-        return utc.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        return WalletSignal.ToEasternTime(utc).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) + " ET";
     }
 
     public void Stop() => _refreshTimer.Stop();
