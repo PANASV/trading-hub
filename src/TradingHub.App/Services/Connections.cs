@@ -96,6 +96,7 @@ internal sealed class FileSecretStore(string path) : ISecretStore
 
 public enum ConnectionKind
 {
+    [Display(Name = "Yahoo + Binance")] MarketWatch,
     [Display(Name = "Simulador")] Simulator,
     [Display(Name = "Binance Futures")] BinanceFutures,
     [Display(Name = "Binance Spot")] BinanceSpot,
@@ -172,6 +173,7 @@ public sealed class ConnectionProfile
     [JsonIgnore]
     public string MarketDataId => Kind switch
     {
+        ConnectionKind.MarketWatch => TradingHub.Feeds.MarketWatch.MarketWatchFeed.FeedId,
         ConnectionKind.Simulator => SimulatedFeed.FeedId,
         ConnectionKind.BinanceFutures => BinanceFeed.FuturesId,
         ConnectionKind.BinanceSpot => BinanceFeed.SpotId,
@@ -192,6 +194,7 @@ public sealed class ConnectionProfile
     /// <summary>Id por defecto del primer perfil de cada tipo (el mismo de sus datos).</summary>
     public static string DefaultId(ConnectionKind kind) => kind switch
     {
+        ConnectionKind.MarketWatch => TradingHub.Feeds.MarketWatch.MarketWatchFeed.FeedId,
         ConnectionKind.Tradovate => TradingHub.Feeds.Tradovate.TradovateFeed.FeedId,
         ConnectionKind.CTrader => TradingHub.Feeds.CTrader.CTraderFeed.FeedId,
         ConnectionKind.Oanda => TradingHub.Feeds.Oanda.OandaFeed.FeedId,
@@ -232,7 +235,26 @@ public sealed class ConnectionManager
             Save();
         }
 
+        EnsureMarketWatch();
         EnsureIbHistory();
+    }
+
+    /// <summary>确保默认的 Yahoo + Binance 免费看盘数据源始终存在并排在首位。</summary>
+    public ConnectionProfile EnsureMarketWatch()
+    {
+        var existing = Profiles.FirstOrDefault(p => p.Kind == ConnectionKind.MarketWatch);
+        if (existing != null) return existing;
+        var p = new ConnectionProfile
+        {
+            Id = TradingHub.Feeds.MarketWatch.MarketWatchFeed.FeedId,
+            Kind = ConnectionKind.MarketWatch,
+            Name = "Yahoo + Binance",
+            Enabled = true,
+            HistoryHours = 72,
+        };
+        Profiles.Insert(0, p);
+        Save();
+        return p;
     }
 
     /// <summary>
@@ -338,6 +360,7 @@ public sealed class ConnectionManager
         if (_feeds.TryGetValue(p.Id, out var f)) return f;
         f = p.Kind switch
         {
+            ConnectionKind.MarketWatch => new TradingHub.Feeds.MarketWatch.MarketWatchFeed(),
             ConnectionKind.Simulator => new SimulatedFeed(),
             ConnectionKind.BinanceFutures => new BinanceFeed(futures: true),
             ConnectionKind.BinanceSpot => new BinanceFeed(futures: false),
@@ -454,6 +477,13 @@ public sealed class ConnectionManager
         {
             switch (p.Kind)
             {
+                case ConnectionKind.MarketWatch:
+                {
+                    var feed = (TradingHub.Feeds.MarketWatch.MarketWatchFeed)GetFeed(p.Id);
+                    var inst = await feed.GetInstrumentsAsync(ct);
+                    var stats = await feed.GetTickerStatsAsync(ct);
+                    return (true, $"Yahoo + Binance OK：{inst.Count} 个监控品种（已获取 {stats.Count} 个实时报价）。");
+                }
                 case ConnectionKind.Simulator:
                     return (true, L.T("El simulador no necesita conexión."));
                 case ConnectionKind.BinanceFutures:

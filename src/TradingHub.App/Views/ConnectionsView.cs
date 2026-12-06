@@ -45,6 +45,7 @@ internal sealed class ConnectionsView : UserControl, IPage
 
     private static MaterialIconKind IconOf(ConnectionKind k) => k switch
     {
+        ConnectionKind.MarketWatch => MaterialIconKind.Radar,
         ConnectionKind.Simulator => MaterialIconKind.FlaskOutline,
         ConnectionKind.BinanceFutures or ConnectionKind.BinanceSpot => MaterialIconKind.Bitcoin,
         ConnectionKind.Bybit => MaterialIconKind.CurrencyUsd,
@@ -70,6 +71,7 @@ internal sealed class ConnectionsView : UserControl, IPage
             // qué da cada una, para elegir sin tener que saberlo
             string? hint = kind switch
             {
+                ConnectionKind.MarketWatch => "期货/外汇/美股 (Yahoo) + 加密 (Binance) 免费直连",
                 ConnectionKind.Tradovate => L.T("futuros: cuentas para operar y datos"),
                 ConnectionKind.CTrader => L.T("CFDs y forex de IC Markets, Pepperstone, FxPro…"),
                 ConnectionKind.Oanda => L.T("CFDs de índices, oro y forex (práctica gratis)"),
@@ -141,6 +143,7 @@ internal sealed class ConnectionsView : UserControl, IPage
         if (!p.Enabled) return prefix + L.T("desactivada");
         string detail = p.Kind switch
         {
+            ConnectionKind.MarketWatch => "Yahoo Finance + Binance (23 监控品种)",
             ConnectionKind.Simulator => L.T("mercado simulado"),
             ConnectionKind.BinanceFutures or ConnectionKind.BinanceSpot => string.IsNullOrWhiteSpace(p.ApiKey)
                 ? L.T("datos públicos · sin cuenta")
@@ -223,6 +226,9 @@ internal sealed class ConnectionsView : UserControl, IPage
 
         switch (p.Kind)
         {
+            case ConnectionKind.MarketWatch:
+                dataSection.Children.Add(Note(MaterialIconKind.InformationOutline, "与 Keyshotvv 同源：加密货币直连 Binance 公开镜像（data-api.binance.vision + WS），期货/外汇/美股直连 Yahoo Finance 公开接口，无需 API Key，内置全部 23 个自选监控品种。"));
+                break;
             case ConnectionKind.Simulator:
                 dataSection.Children.Add(Note(MaterialIconKind.InformationOutline, L.T("Mercado simulado con libro y operaciones realistas, ideal para probar sin conexión. No necesita configuración.")));
                 break;

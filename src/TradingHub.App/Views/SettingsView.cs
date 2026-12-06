@@ -100,6 +100,7 @@ internal sealed class SettingsView : UserControl, IPage
             Setting(L.T("Indicadores propios (C#)"), AppPaths.UserIndicators, Ui.Button(L.T("Abrir"), MaterialIconKind.FolderOpenOutline, () => Shell.OpenFolder(AppPaths.UserIndicators))),
             Setting(L.T("Estrategias (C#)"), AppPaths.Strategies, Ui.Button(L.T("Abrir"), MaterialIconKind.FolderOpenOutline, () => Shell.OpenFolder(AppPaths.Strategies))));
 
+        var walletWatch = BuildWalletWatch();
         var sleep = BuildSleep();
         var liveStart = BuildLiveStart();
         var hotkeys = BuildHotkeys();
@@ -116,8 +117,117 @@ internal sealed class SettingsView : UserControl, IPage
             Spacing = 18,
             MaxWidth = 860,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Children = { Ui.V(4, Ui.H1(L.T("Ajustes")), Ui.Muted(L.T("Preferencias generales de Trading Hub"))), general, trading, liveStart, sleep, hotkeys, data, about },
+            Children = { Ui.V(4, Ui.H1(L.T("Ajustes")), Ui.Muted(L.T("Preferencias generales de Trading Hub"))), general, walletWatch, trading, liveStart, sleep, hotkeys, data, about },
         };
+    }
+
+    private Control BuildWalletWatch()
+    {
+        var s = _svc.Settings;
+        var showOnChart = Switch(s.ShowWalletSignals, v =>
+        {
+            s.ShowWalletSignals = v;
+            s.Save();
+            if (TopLevel.GetTopLevel(this) is MainWindow w)
+            {
+                foreach (var t in w.Trading.Tabs)
+                    t.View.InvalidateVisual();
+            }
+            _svc.WalletWatcher.UpdateWallets(v ? s.WalletWatchAddresses : Array.Empty<string>());
+        });
+
+        var sysNotify = Switch(s.WalletSystemNotify, v =>
+        {
+            s.WalletSystemNotify = v;
+            s.Save();
+        });
+
+        var listHost = new StackPanel { Spacing = 6 };
+        void RebuildList()
+        {
+            listHost.Children.Clear();
+            if (s.WalletWatchAddresses.Count == 0)
+            {
+                listHost.Children.Add(Ui.Faint("暂无监控钱包，请在下方添加 Hyperliquid 地址（0x...）。"));
+                return;
+            }
+
+            foreach (var spec in s.WalletWatchAddresses.ToList())
+            {
+                var parts = spec.Split(':', 2);
+                var addr = parts[0].Trim();
+                var label = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1].Trim() : addr[..Math.Min(10, addr.Length)];
+
+                var del = Ui.IconButton(MaterialIconKind.DeleteOutline, "移除该监控钱包", () =>
+                {
+                    s.WalletWatchAddresses.Remove(spec);
+                    s.Save();
+                    RebuildList();
+                    if (s.ShowWalletSignals) _svc.WalletWatcher.UpdateWallets(s.WalletWatchAddresses);
+                    _status($"已移除监控钱包：{label}");
+                });
+
+                var row = new DockPanel { Margin = new Thickness(0, 2) };
+                DockPanel.SetDock(del, Dock.Right);
+                row.Children.Add(del);
+                row.Children.Add(Ui.V(2,
+                    new TextBlock { Text = label, FontWeight = FontWeight.SemiBold, Foreground = Ui.Text0 },
+                    new TextBlock { Text = addr, FontSize = 11.5, Foreground = Ui.Text2 }));
+
+                listHost.Children.Add(new Border
+                {
+                    Background = Ui.Bg2,
+                    BorderBrush = Ui.Line,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(10, 6),
+                    Child = row,
+                });
+            }
+        }
+
+        RebuildList();
+
+        var addrBox = new TextBox { Watermark = "Hyperliquid 钱包地址 (0x...)", Width = 360 };
+        var labelBox = new TextBox { Watermark = "备注名（如 SmartMoney）", Width = 160 };
+        var addBtn = Ui.Button("添加并监控", MaterialIconKind.Plus, () =>
+        {
+            var addr = (addrBox.Text ?? "").Trim().ToLowerInvariant();
+            if (!addr.StartsWith("0x", StringComparison.Ordinal) || addr.Length < 10)
+            {
+                _status("请输入有效的 0x 开头 Hyperliquid 钱包地址");
+                return;
+            }
+            var label = (labelBox.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(label)) label = addr[..6] + "…" + addr[^4..];
+            var entry = $"{addr}:{label}";
+            if (s.WalletWatchAddresses.Any(x => x.StartsWith(addr + ":", StringComparison.OrdinalIgnoreCase) || x.Equals(addr, StringComparison.OrdinalIgnoreCase)))
+            {
+                _status("该钱包地址已在监控列表中");
+                return;
+            }
+
+            s.WalletWatchAddresses.Add(entry);
+            s.Save();
+            addrBox.Text = "";
+            labelBox.Text = "";
+            RebuildList();
+            if (s.ShowWalletSignals) _svc.WalletWatcher.UpdateWallets(s.WalletWatchAddresses);
+            _status($"已开始实时监控钱包：{label}");
+        });
+
+        var addRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        addRow.Children.Add(addrBox);
+        addRow.Children.Add(labelBox);
+        addRow.Children.Add(addBtn);
+
+        string walletDir = Path.Combine(AppPaths.Root, "WalletWatch");
+        return Section("钱包跟单监控 (Hyperliquid)", MaterialIconKind.Radar,
+            Setting("K 线图信号标注与实时监听", "开启后自动通过 Hyperliquid 公开接口同步持仓、开平仓连线与 TP/SL 水平线。", showOnChart),
+            Setting("高优信号系统通知", "首仓新开、反手、清仓、TP/SL 设定或触发时弹出 macOS 系统通知。", sysNotify),
+            Setting("本地历史记录（永久追加保存）", walletDir, Ui.Button("打开目录", MaterialIconKind.FolderOpenOutline, () => Shell.OpenFolder(walletDir))),
+            listHost,
+            addRow);
     }
 
     // ===================================================================== idioma

@@ -123,6 +123,7 @@ public sealed class ChartRenderer
         DrawPanelTitles(canvas, model, layout, state);
         if (model.Settings.ShowInfoPanel) DrawInfo(canvas, model, layout, state);
         if (state.Crosshair) DrawCrosshair(canvas, model, layout, state);
+        if (model.Strategies.Count > 0 && state.Crosshair) DrawSignalTooltip(canvas, model, layout, state);
         DrawOverlay(canvas, model, layout, state);
         DrawGoLatest(canvas, model, layout, state);
         model.ClearDirty();
@@ -759,6 +760,79 @@ public sealed class ChartRenderer
         canvas.Restore();
     }
 
+    /// <summary>当鼠标悬停在带 Tooltip 的信号（如 Hyperliquid 钱包信号）附近时，绘制详情卡片。</summary>
+    private void DrawSignalTooltip(SKCanvas canvas, ChartModel model, ChartLayout layout, ChartRenderState state)
+    {
+        var series = model.Series;
+        if (series.Count == 0) return;
+        var main = layout.Main;
+        var plot = main.Rect;
+        if (state.MouseX is not { } mx || state.MouseY is not { } my) return;
+        if (!plot.Contains(mx, my)) return;
+
+        var firstTime = series[0].Time;
+        StrategySignal? hit = null;
+        SKColor hitColor = SKColors.Gold;
+        float bestDist = 20f;
+
+        foreach (var st in model.Strategies)
+        {
+            if (!st.Visible) continue;
+            foreach (var sg in st.Signals)
+            {
+                if (string.IsNullOrEmpty(sg.Tooltip)) continue;
+                int bar = sg.Time < firstTime ? -1 : series.FindBar(sg.Time);
+                if (bar < 0) continue;
+                float x = layout.CenterX(bar);
+                float y = main.Y(sg.Price);
+                float dx = mx - x, dy = my - y;
+                float d = MathF.Sqrt(dx * dx + dy * dy);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    hit = sg;
+                    hitColor = st.Color;
+                }
+            }
+        }
+
+        if (hit is not { } signal) return;
+        var lines = signal.Tooltip.Replace("\r", "").Split('\n');
+        var font = RenderContext.GetFont(model.Theme.FontFamily, 11f, false, false);
+        var boldFont = RenderContext.GetFont(model.Theme.FontFamily, 11.5f, true, false);
+        float maxW = 0;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            float w = RenderContext.MeasureWidth(i == 0 ? boldFont : font, lines[i]);
+            if (w > maxW) maxW = w;
+        }
+
+        float pad = 10f;
+        float lineH = font.Spacing + 3f;
+        float boxW = maxW + pad * 2;
+        float boxH = lines.Length * lineH + pad * 2 - 3f;
+        float bx = mx + 14f;
+        float by = my - boxH - 10f;
+        if (bx + boxW > plot.Right - 6) bx = mx - boxW - 14f;
+        if (by < plot.Top + 6) by = my + 14f;
+
+        var rect = new SKRect(bx, by, bx + boxW, by + boxH);
+        _fill.Color = new SKColor(20, 22, 28, 240);
+        canvas.DrawRoundRect(rect, 7, 7, _fill);
+        _stroke.Color = hitColor.WithAlpha(200);
+        _stroke.StrokeWidth = 1.2f;
+        canvas.DrawRoundRect(rect, 7, 7, _stroke);
+
+        float ty = by + pad + lineH - 4f;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            _text.Color = i == 0 ? hitColor : new SKColor(235, 238, 245);
+            canvas.DrawText(lines[i], bx + pad, ty, i == 0 ? boldFont : font, _text);
+            ty += lineH;
+        }
+        _stroke.StrokeWidth = 1;
+    }
+
     /// <summary>
     /// Lo que dibuja una estrategia: líneas continuas (vela a vela) y dibujos (rangos, líneas, niveles, marcas, textos).
     /// Solo se miran los que caen en la parte visible.
@@ -869,15 +943,21 @@ public sealed class ChartRenderer
                     break;
                 case StrategyShapeKind.HorizontalLine:
                 {
-                    float x0 = Math.Max(plot.Left, X(sh.Time1)), y = MathF.Floor(main.Y(sh.Price1)) + 0.5f;
+                    float rx = sh.Time1 == default ? plot.Left : X(sh.Time1);
+                    float x0 = float.IsNaN(rx) ? plot.Left : Math.Max(plot.Left, rx);
+                    float y = MathF.Floor(main.Y(sh.Price1)) + 0.5f;
                     Dash(sh.Dash, sh.Width);
                     canvas.DrawLine(x0, y, plot.Right, y, _stroke);
                     _stroke.PathEffect = null;
                     if (sh.Text.Length > 0)
                     {
-                        _text.Color = sh.Color;
                         float w = RenderContext.MeasureWidth(font, sh.Text);
-                        canvas.DrawText(sh.Text, Math.Max(x0 + 4, plot.Right - w - 6), y - 4, font, _text);
+                        float tx = Math.Max(x0 + 4, plot.Right - w - 8);
+                        var pill = new SKRect(tx - 4, y - font.Spacing - 4, tx + w + 4, y - 1);
+                        _fill.Color = new SKColor(16, 18, 24, 215);
+                        canvas.DrawRoundRect(pill, 4, 4, _fill);
+                        _text.Color = sh.Color;
+                        canvas.DrawText(sh.Text, tx, y - 4, font, _text);
                     }
 
                     break;

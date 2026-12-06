@@ -60,16 +60,20 @@ public sealed class MainWindow : Window
         _pages["trading"] = Trading;
         svc.Live.Trading = () => Trading;
         svc.Live.Notice += text => Dispatcher.UIThread.Post(() => SetStatus(text));
+        bool watchOnly = svc.Settings.WatchOnlyMode;
         _pageDefs = new List<Page>
         {
-            new("trading", L.T("Trading"), MaterialIconKind.ChartBoxOutline, () => Trading, new KeyGesture(Key.D1, Keys.Command)),
-            new("accounts", L.T("Cuenta"), MaterialIconKind.WalletOutline, () => new AccountsView(svc, SetStatus, this), new KeyGesture(Key.D5, Keys.Command)),
-            new("strategies", L.T("Backtesting"), MaterialIconKind.FlaskOutline, () => new StrategiesView(svc, SetStatus), new KeyGesture(Key.D2, Keys.Command)),
-            new("live", L.T("En vivo"), MaterialIconKind.AccessPoint, () => new LiveView(svc, SetStatus, this), new KeyGesture(Key.D7, Keys.Command)),
-            new("data", L.T("Datos"), MaterialIconKind.DatabaseOutline, () => new DataView(svc, SetStatus, this), new KeyGesture(Key.D3, Keys.Command)),
-            new("connections", L.T("Conexiones"), MaterialIconKind.LanConnect, () => new ConnectionsView(svc, SetStatus), new KeyGesture(Key.D4, Keys.Command)),
-            new("settings", L.T("Ajustes"), MaterialIconKind.CogOutline, () => new SettingsView(svc, SetStatus), new KeyGesture(Key.OemComma, Keys.Command)),
+            new("trading", watchOnly ? "看盘" : L.T("Trading"), MaterialIconKind.ChartBoxOutline, () => Trading, new KeyGesture(Key.D1, Keys.Command)),
         };
+        if (!watchOnly)
+        {
+            _pageDefs.Add(new("accounts", L.T("Cuenta"), MaterialIconKind.WalletOutline, () => new AccountsView(svc, SetStatus, this), new KeyGesture(Key.D5, Keys.Command)));
+            _pageDefs.Add(new("strategies", L.T("Backtesting"), MaterialIconKind.FlaskOutline, () => new StrategiesView(svc, SetStatus), new KeyGesture(Key.D2, Keys.Command)));
+            _pageDefs.Add(new("live", L.T("En vivo"), MaterialIconKind.AccessPoint, () => new LiveView(svc, SetStatus, this), new KeyGesture(Key.D7, Keys.Command)));
+            _pageDefs.Add(new("data", L.T("Datos"), MaterialIconKind.DatabaseOutline, () => new DataView(svc, SetStatus, this), new KeyGesture(Key.D3, Keys.Command)));
+        }
+        _pageDefs.Add(new("connections", L.T("Conexiones"), MaterialIconKind.LanConnect, () => new ConnectionsView(svc, SetStatus), new KeyGesture(Key.D4, Keys.Command)));
+        _pageDefs.Add(new("settings", L.T("Ajustes"), MaterialIconKind.CogOutline, () => new SettingsView(svc, SetStatus), new KeyGesture(Key.OemComma, Keys.Command)));
 
         Content = BuildLayout();
         BuildMenu();
@@ -95,17 +99,20 @@ public sealed class MainWindow : Window
             FitToScreen();
             await Trading.RestoreOrDefaultAsync();
             // y las tuyas en vivo, si así está en Ajustes (unos segundos después: las conexiones ya arrancaron)
-            _ = Task.Delay(TimeSpan.FromSeconds(8)).ContinueWith(_ => Dispatcher.UIThread.Post(async () =>
+            if (!_svc.Settings.WatchOnlyMode)
             {
-                try
+                _ = Task.Delay(TimeSpan.FromSeconds(8)).ContinueWith(_ => Dispatcher.UIThread.Post(async () =>
                 {
-                    await _svc.Live.ResumeAtStartAsync();
-                }
-                catch (Exception ex)
-                {
-                    CrashLog.Write(ex);
-                }
-            }), TaskScheduler.Default);
+                    try
+                    {
+                        await _svc.Live.ResumeAtStartAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        CrashLog.Write(ex);
+                    }
+                }), TaskScheduler.Default);
+            }
         };
 
         // atajos de teclado configurables (solo con la sección Trading a la vista)
@@ -258,7 +265,7 @@ public sealed class MainWindow : Window
         };
         ToolTip.SetTip(conn, L.T("Conexión del gráfico activo (clic: reconectar o ir a Conexiones)"));
         // el resultado de la simulada lleva a la sección Cuenta
-        var pnl = new Border { Child = _pnlText, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), VerticalAlignment = VerticalAlignment.Center };
+        var pnl = new Border { Child = _pnlText, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), VerticalAlignment = VerticalAlignment.Center, IsVisible = !_svc.Settings.WatchOnlyMode };
         ToolTip.SetTip(pnl, L.T("Ver la cuenta: saldo, órdenes, operaciones y estadísticas"));
         pnl.PointerPressed += (_, _) => Navigate("accounts");
         // modo claro / oscuro
@@ -420,6 +427,7 @@ public sealed class MainWindow : Window
         }, new KeyGesture(Key.D, Keys.Command | KeyModifiers.Shift)));
         chart.Menu.Add(new NativeMenuItemSeparator());
         var panels = new NativeMenuItem(L.T("Paneles")) { Menu = new NativeMenu() };
+        panels.Menu.Add(Item("显示/隐藏：自选股", () => Trading.ToggleWatchlist()));
         foreach (var (key, label) in new[] { ("side", L.T("Panel derecho")), ("ticket", "Ticket"), ("dom", "DOM"), ("tape", L.T("Cinta de operaciones")) })
             panels.Menu.Add(Item(L.F("Mostrar u ocultar: {0}",label), () => Trading.TogglePanel(key)));
         chart.Menu.Add(panels);
@@ -438,10 +446,13 @@ public sealed class MainWindow : Window
         code.Menu.Add(Item(L.T("Editor de indicadores…"), () => new CodeEditorWindow(_svc, CodeKind.Indicator).Show(this), new KeyGesture(Key.E, Keys.Command | KeyModifiers.Shift)));
         code.Menu.Add(Item(L.T("Abrir carpeta de indicadores"), () => Shell.OpenFolder(AppPaths.UserIndicators)));
         code.Menu.Add(Item(L.T("Recompilar indicadores"), () => _svc.Scripts?.CompileAll()));
-        code.Menu.Add(new NativeMenuItemSeparator());
-        code.Menu.Add(Item(L.T("Backtesting de estrategias…"), () => Navigate("strategies")));
-        code.Menu.Add(Item(L.T("Estrategias en vivo…"), () => Navigate("live")));
-        code.Menu.Add(Item(L.T("Abrir carpeta de estrategias"), () => Shell.OpenFolder(AppPaths.Strategies)));
+        if (!_svc.Settings.WatchOnlyMode)
+        {
+            code.Menu.Add(new NativeMenuItemSeparator());
+            code.Menu.Add(Item(L.T("Backtesting de estrategias…"), () => Navigate("strategies")));
+            code.Menu.Add(Item(L.T("Estrategias en vivo…"), () => Navigate("live")));
+            code.Menu.Add(Item(L.T("Abrir carpeta de estrategias"), () => Shell.OpenFolder(AppPaths.Strategies)));
+        }
         menu.Add(code);
 
         NativeMenu.SetMenu(this, menu);
@@ -510,8 +521,15 @@ public sealed class MainWindow : Window
             {
                 _lastStatus = DateTime.UtcNow;
                 UpdateStatusBar();
-                if (++_liveSaveTick % 12 == 0) _svc.SaveLiveState(); // cada ~3 s
-                if (_liveSaveTick % 4 == 0) _svc.Live.Tick();
+                if (!_svc.Settings.WatchOnlyMode)
+                {
+                    if (++_liveSaveTick % 12 == 0) _svc.SaveLiveState(); // cada ~3 s
+                    if (_liveSaveTick % 4 == 0) _svc.Live.Tick();
+                }
+                else
+                {
+                    _liveSaveTick++;
+                }
                 if (_liveSaveTick % 20 == 0) // cada ~5 s: modo sin dormir según lo que esté corriendo
                     _svc.Sleep.Update(_svc.Settings.KeepAwake, _svc.Settings.KeepAwakeLidClosed, _svc.Settings.LidClosedOnlyOnPower, _svc.AwakeReason());
                 foreach (var p in _pages.Values.OfType<IPage>()) p.OnTimer();

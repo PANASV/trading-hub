@@ -118,6 +118,9 @@ public sealed partial class TradingView : UserControl
     private readonly TabControl _tabControl = new();
     private readonly ChartToolbar _toolbar;
     private readonly ChoiceButton<PaneLayout> _layoutChoice;
+    private WatchlistPanel? _watchlist;
+    private WalletSignalsPanel? _walletPanel;
+    private bool _walletPanelVisible = true;
     private ChartPage? _page;
     private ChartTab? _active;
     private bool _switching;
@@ -141,10 +144,18 @@ public sealed partial class TradingView : UserControl
         _layoutChoice = new ChoiceButton<PaneLayout>(MaterialIconKind.ViewGridOutline, Layouts.Select(l => (l.Layout, l.Label)),
             L.T("Diseño: cuántos gráficos ver a la vez en esta pestaña"), l => Layouts.First(x => x.Layout == l).Short);
         _layoutChoice.Changed += l => _ = SetLayoutAsync(l);
+        var watchlistBtn = Ui.IconButton(MaterialIconKind.FormatListBulleted, "显示/隐藏左侧自选股面板", () => ToggleWatchlist());
+        var rightPanelBtn = _svc.Settings.WatchOnlyMode
+            ? Ui.IconButton(MaterialIconKind.BellRingOutline, "显示/隐藏右侧钱包跟单信号面板", () => ToggleWalletPanel())
+            : BuildPanelsButton();
         var popOut = Ui.IconButton(MaterialIconKind.OpenInNew, L.F("Sacar el gráfico a una ventana aparte ({0})",Keys.Label("D", shift: true)), () => DetachActive());
         var newTab = Ui.IconButton(MaterialIconKind.Plus, L.F("Nueva pestaña ({0})",Keys.Label("T")), () => _ = NewChartAsync());
-        _toolbar = new ChartToolbar(this, false, Ui.Divider(true), _layoutChoice, BuildPanelsButton(), popOut, newTab);
+        _toolbar = new ChartToolbar(this, false, Ui.Divider(true), watchlistBtn, _layoutChoice, rightPanelBtn, popOut, newTab);
         _svc.BracketsCreated += HookBrackets;
+        _svc.WalletWatcher.HistorySynced += () => Dispatcher.UIThread.Post(RefreshAllWalletSignals);
+        _svc.WalletWatcher.PortfolioUpdated += () => Dispatcher.UIThread.Post(RefreshAllWalletSignals);
+        _svc.WalletWatcher.SignalReceived += sig => Dispatcher.UIThread.Post(() => OnWalletSignalReceived(sig));
+        _svc.WalletWatcher.StatusChanged += msg => Dispatcher.UIThread.Post(() => _status(msg));
         Content = BuildLayout();
     }
 
@@ -179,11 +190,197 @@ public sealed partial class TradingView : UserControl
         Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.SizeWestEast),
     };
 
+    internal void ToggleWatchlist()
+    {
+        _svc.Settings.ShowWatchlist = !_svc.Settings.ShowWatchlist;
+        _svc.Settings.Save();
+        if (_watchlist != null) _watchlist.IsVisible = _svc.Settings.ShowWatchlist;
+    }
+
+    internal void ToggleWalletPanel()
+    {
+        _walletPanelVisible = !_walletPanelVisible;
+        ApplyPanelVisibility();
+    }
+
+    private void RefreshAllWalletSignals()
+    {
+        foreach (var tab in AllCharts)
+        {
+            ApplyWalletSignals(tab);
+            tab.View.InvalidateVisual();
+        }
+    }
+
+    private void OnWalletSignalReceived(TradingHub.Feeds.WalletWatch.WalletSignal sig)
+    {
+        _status($"🔔 [{sig.Label}] {sig.Coin} {sig.SemanticBadge} @ {sig.AvgPrice:0.####}");
+
+        // 分级提醒：高优先级动作（首仓/反手/清仓/TP·SL/大额加减仓）播放提示音 + 弹 macOS 系统通知
+        if (sig.IsHighPriority)
+        {
+            if (_svc.Settings.SoundAlerts) Sound.Play();
+            if (_svc.Settings.WalletSystemNotify && OperatingSystem.IsMacOS())
+                SendMacNotification($"跟单信号 · {sig.Label}", $"{sig.Coin} {sig.SemanticBadge} @ {sig.AvgPrice:0.####}" + (sig.NotionalUsd > 0 ? $" (${sig.NotionalUsd:N0})" : ""));
+        }
+
+        foreach (var tab in AllCharts)
+        {
+            if (TradingHub.Feeds.WalletWatch.HyperliquidWalletWatcher.MatchesChartSymbol(sig.Coin, tab.Symbol))
+            {
+                ApplyWalletSignals(tab);
+                tab.View.InvalidateVisual();
+            }
+        }
+    }
+
+    private static void SendMacNotification(string title, string message)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                static string Esc(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                var psi = new System.Diagnostics.ProcessStartInfo("osascript")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                psi.ArgumentList.Add("-e");
+                psi.ArgumentList.Add($"display notification \"{Esc(message)}\" with title \"{Esc(title)}\"");
+                System.Diagnostics.Process.Start(psi);
+            }
+            catch { /* ignore notification error */ }
+        });
+    }
+
+    private async Task JumpToWalletSignalAsync(string feedId, string symbol, DateTime? targetTimeUtc)
+    {
+        ChartTab? tab = _active;
+        bool sameChart = tab != null
+            && string.Equals(tab.FeedId, feedId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(tab.Symbol, symbol, StringComparison.OrdinalIgnoreCase);
+
+        if (!sameChart)
+        {
+            if (tab != null)
+                await OpenInTabAsync(tab, feedId, symbol, tab.Model?.Period ?? ChartPeriod.M15, tab.Model?.Settings);
+            else
+                tab = await NewTabAsync(feedId, symbol, ChartPeriod.M15, new ChartSettings { Style = ChartStyle.Candles });
+        }
+
+        if (tab != null && targetTimeUtc is { } tUtc)
+        {
+            if (!ScrollChartToTime(tab, tUtc) && tab.Model != null)
+            {
+                // 刚切图历史数据可能仍在异步加载，延迟再定位一次
+                _ = Task.Delay(1200).ContinueWith(_ => Dispatcher.UIThread.Post(() => ScrollChartToTime(tab, tUtc)));
+            }
+        }
+    }
+
+    private static bool ScrollChartToTime(ChartTab tab, DateTime targetTimeUtc)
+    {
+        var model = tab.Model;
+        if (model == null || model.Series.Count == 0) return false;
+        int bar = model.Series.FindBar(targetTimeUtc);
+        if (bar < 0) return false;
+
+        double visibleBars = model.LastLayout is { } lay && lay.BarWidth > 0
+            ? lay.Plot.Width / lay.BarWidth
+            : 80;
+        double scroll = Math.Max(0, (model.Series.Count - 1 - bar) - visibleBars * 0.5 + model.Viewport.RightMarginBars);
+        model.Viewport.ScrollBars = scroll;
+        model.Invalidate();
+        tab.View.InvalidateVisual();
+        return true;
+    }
+
+    private void ApplyWalletSignals(ChartTab tab)
+    {
+        var model = tab.Model;
+        if (model == null) return;
+        const string walletTag = "wallet-watch";
+        model.Strategies.RemoveAll(s => Equals(s.Tag, walletTag));
+        if (!_svc.Settings.ShowWalletSignals) return;
+
+        var signals = _svc.WalletWatcher.GetSignalsForSymbol(tab.Symbol);
+        var (positions, tpSlLevels) = _svc.WalletWatcher.GetActiveLevelsForSymbol(tab.Symbol);
+        if (signals.Count == 0 && positions.Count == 0 && tpSlLevels.Count == 0) return;
+
+        var shapes = new List<StrategyShape>();
+        // 1) 在 K 线上画最新 TP / SL 价格水平线
+        foreach (var lv in tpSlLevels)
+        {
+            var color = lv.IsTakeProfit ? new SkiaSharp.SKColor(46, 204, 113) : new SkiaSharp.SKColor(235, 87, 87);
+            string tag = lv.IsTakeProfit ? "TP" : "SL";
+            string text = $"{tag} {lv.Price.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}";
+            shapes.Add(new StrategyShape(
+                StrategyShapeKind.HorizontalLine,
+                default, lv.Price, default, lv.Price,
+                color, 0, 1.6f, 1, default, text, ExtendRight: true));
+        }
+
+        // 2) 若当前持有仓位，再画开仓均价参考线
+        foreach (var pos in positions)
+        {
+            if (pos.EntryPrice <= 0) continue;
+            string dir = pos.IsLong ? "多" : "空";
+            string text = $"均价 {dir} {pos.EntryPrice.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}";
+            shapes.Add(new StrategyShape(
+                StrategyShapeKind.HorizontalLine,
+                default, pos.EntryPrice, default, pos.EntryPrice,
+                new SkiaSharp.SKColor(255, 196, 61), 0, 1.3f, 2, default, text, ExtendRight: true));
+        }
+
+        var labelSet = signals.Select(s => s.Label)
+            .Concat(positions.Select(p => p.Label))
+            .Concat(tpSlLevels.Select(l => l.Label))
+            .Distinct();
+        var labels = string.Join(", ", labelSet);
+        var links = _svc.WalletWatcher.GetTradeLinksForSymbol(tab.Symbol)
+            .Select(l => new TradeLink(l.OpenTimeUtc, l.OpenPrice, l.CloseTimeUtc, l.ClosePrice, l.IsLong, l.Pnl))
+            .ToList();
+
+        var overlay = new StrategyOverlay
+        {
+            Name = $"钱包信号 ({labels})",
+            Status = $"{signals.Count} 条" + (tpSlLevels.Count > 0 ? $" · {tpSlLevels.Count} 线" : ""),
+            Visible = true,
+            Live = true,
+            Color = new SkiaSharp.SKColor(255, 196, 61),
+            Tag = walletTag,
+            Signals = signals.Select(s => new StrategySignal(
+                s.TimeUtc,
+                s.AvgPrice,
+                s.IsBuy,
+                s.IsEntry,
+                s.ShortLabel,
+                s.DetailTooltip)).ToList(),
+            Links = links,
+            Shapes = shapes,
+        };
+        model.Strategies.Add(overlay);
+    }
+
     private Control BuildLayout()
     {
         var root = new DockPanel();
         DockPanel.SetDock(_toolbar, Dock.Top);
         root.Children.Add(_toolbar);
+
+        _watchlist = new WatchlistPanel(_svc, (feedId, sym) =>
+        {
+            if (_active != null)
+                _ = OpenInTabAsync(_active, feedId, sym, _active.Model?.Period ?? ChartPeriod.M15, _active.Model?.Settings);
+            else
+                _ = NewTabAsync(feedId, sym, ChartPeriod.M15, new ChartSettings { Style = ChartStyle.Candles });
+        })
+        {
+            IsVisible = _svc.Settings.ShowWatchlist,
+        };
+        Grid.SetColumn(_watchlist, 0);
+        _body.Children.Add(_watchlist);
 
         _tabControl.SelectionChanged += (_, _) => OnPageChanged();
         _tabControl.Margin = new Thickness(0);
@@ -199,9 +396,27 @@ public sealed partial class TradingView : UserControl
         Grid.SetColumn(chartColumn, 1);
         _body.Children.Add(chartColumn);
 
-        var right = BuildRightPanel();
-        Grid.SetColumn(right, 2);
-        _body.Children.Add(right);
+        if (_svc.Settings.WatchOnlyMode)
+        {
+            _walletPanel = new WalletSignalsPanel(_svc, (feedId, sym, timeUtc) => _ = JumpToWalletSignalAsync(feedId, sym, timeUtc));
+            Grid.SetColumn(_walletPanel, 2);
+            _body.Children.Add(_walletPanel);
+            _sideSplitter.DragCompleted += (_, _) =>
+            {
+                double w = _body.ColumnDefinitions[2].ActualWidth;
+                if (w > 0)
+                {
+                    _svc.Settings.SidePanelWidth = w;
+                    _svc.Settings.Save();
+                }
+            };
+        }
+        else
+        {
+            var right = BuildRightPanel();
+            Grid.SetColumn(right, 2);
+            _body.Children.Add(right);
+        }
         Grid.SetColumn(_sideSplitter, 2);
         _body.Children.Add(_sideSplitter);
         root.Children.Add(_body);
@@ -499,10 +714,13 @@ public sealed partial class TradingView : UserControl
             chart.Model.Invalidate();
             DrawingsTouched(chart);
         };
-        var trader = new ChartTraderPanel(this, chart);
-        chart.Trader = trader;
-        DockPanel.SetDock(trader, Dock.Right);
-        body.Children.Insert(body.Children.IndexOf(view), trader);
+        if (!_svc.Settings.WatchOnlyMode)
+        {
+            var trader = new ChartTraderPanel(this, chart);
+            chart.Trader = trader;
+            DockPanel.SetDock(trader, Dock.Right);
+            body.Children.Insert(body.Children.IndexOf(view), trader);
+        }
 
         // color de vinculación en la esquina de la barrita del gráfico
         var link = new LinkButton(this, () => chart) { Margin = new Thickness(0, 0, 6, 0) };
@@ -657,6 +875,9 @@ public sealed partial class TradingView : UserControl
             }
 
             UpdateTitles(tab);
+            _watchlist?.SetActiveSymbol(profile.Id, inst.Symbol);
+            _walletPanel?.SetActiveChartSymbol(inst.Symbol);
+            ApplyWalletSignals(tab);
             if (tab.Strategies.Count > 0) RestartStrategies(tab, instrumentChanged);
             if (ReferenceEquals(tab, _active)) BindSidePanel(tab, force: true);
             if (ReferenceEquals(tab, _active)) _toolbar.Chart = tab;
@@ -1349,9 +1570,9 @@ public sealed partial class TradingView : UserControl
         // gráfico de velas como TradingView con las medias EMA 9 (amarilla), EMA 60 (violeta) y WMA 200 (azul)
         // MNQ en 1 minuto con las velas importadas de IB Gateway; sin esos datos, el simulador
         var settings = new ChartSettings { Style = ChartStyle.Candles, Layout = FootprintLayout.Presets[1].Clone() };
-        var ib = _svc.Connections.EnsureIbHistory();
-        var tab = ib is { Enabled: true } && HasStoredDays(TradingHub.Data.IbBarImport.FeedId, DefaultSymbol)
-            ? await NewTabAsync(ib.Id, DefaultSymbol, ChartPeriod.M1, settings)
+        var mw = _svc.Connections.EnsureMarketWatch();
+        var tab = mw.Enabled
+            ? await NewTabAsync(mw.Id, "BTC", ChartPeriod.M15, settings)
             : await NewTabAsync(SimulatedFeed.FeedId, "SIM-BTC", ChartPeriod.M5, settings);
         tab.Model?.AddIndicator(new TradingHub.Indicators.Native.QuanTAlibBridge.QtMaRibbon());
         RestorePanelWindows();

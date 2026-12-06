@@ -58,7 +58,7 @@ public sealed class SubPanel
 public sealed record AlertInfo(DateTime Time, string Instrument, string Message, string SoundFile, Color Background, Color Foreground, string Source);
 
 /// <summary>Una entrada o salida de una estrategia puesta en el gráfico.</summary>
-public readonly record struct StrategySignal(DateTime Time, decimal Price, bool Buy, bool Entry, string Label);
+public readonly record struct StrategySignal(DateTime Time, decimal Price, bool Buy, bool Entry, string Label, string Tooltip = "");
 
 /// <summary>
 /// Una estrategia puesta en el gráfico como un indicador: marca dónde entra y dónde sale (lo histórico y lo nuevo).

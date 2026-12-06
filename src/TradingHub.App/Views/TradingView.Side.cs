@@ -311,6 +311,23 @@ public sealed partial class TradingView
     private void ApplyPanelVisibility()
     {
         var s = _svc.Settings;
+        if (s.WatchOnlyMode)
+        {
+            bool show = _walletPanelVisible && _walletPanel != null;
+            var wcol = _body.ColumnDefinitions[2];
+            wcol.MinWidth = show ? 260 : 0;
+            wcol.MaxWidth = show ? 760 : 0;
+            wcol.Width = show ? new GridLength(Math.Clamp(s.SidePanelWidth, 280, 760)) : new GridLength(0);
+            _sideSplitter.IsVisible = show;
+            if (_walletPanel != null) _walletPanel.IsVisible = show;
+            if (_sideVisible != show)
+            {
+                _sideVisible = show;
+                foreach (var page in _pages) UpdateFrames(page);
+            }
+            return;
+        }
+
         if (_ticketSection == null || _domSection == null || _tapeSection == null) return;
         // la ocultaron desde su ventana: la ventana se cierra (y vuelve a pasar por acá)
         foreach (var key in _panelWindows.Keys.ToList())

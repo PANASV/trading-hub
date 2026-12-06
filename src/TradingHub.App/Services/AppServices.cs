@@ -29,10 +29,10 @@ public static class AppPaths
     /// Carpeta visible para los indicadores propios (.cs) del usuario. TRADINGHUB_INDICATORS_DIR la cambia (pruebas); con
     /// TRADINGHUB_DATA_DIR y sin ella, una dentro de esa carpeta: una prueba nunca escribe en la carpeta real.
     /// </summary>
-    public static string UserIndicators { get; } = TestFolder("TRADINGHUB_INDICATORS_DIR", L.T("Indicadores")) ?? Path.Combine(TradingHub.Common.Product.Documents, "Indicadores");
+    public static string UserIndicators { get; } = TestFolder("TRADINGHUB_INDICATORS_DIR", L.T("Indicadores")) ?? Path.Combine(Root, "Indicadores");
 
     /// <summary>Carpeta visible para las estrategias (.cs). TRADINGHUB_STRATEGIES_DIR la cambia (pruebas), igual que los indicadores.</summary>
-    public static string Strategies { get; } = TestFolder("TRADINGHUB_STRATEGIES_DIR", L.T("Estrategias")) ?? Path.Combine(TradingHub.Common.Product.Documents, "Estrategias");
+    public static string Strategies { get; } = TestFolder("TRADINGHUB_STRATEGIES_DIR", L.T("Estrategias")) ?? Path.Combine(Root, "Estrategias");
 
     private static string? TestFolder(string variable, string name) =>
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } dir ? dir
@@ -156,6 +156,27 @@ public sealed class AppSettings
     public double WindowHeight { get; set; } = 960;
     public List<string> Favorites { get; set; } = new() { "binance-futures:BTCUSDT", "binance-futures:ETHUSDT", "sim:SIM-BTC" };
 
+    /// <summary>专注看盘模式：暂时隐藏回测与实盘交易模块（设为 false 可随时恢复）。</summary>
+    public bool WatchOnlyMode { get; set; } = true;
+
+    /// <summary>左侧自选股面板是否可见。</summary>
+    public bool ShowWatchlist { get; set; } = true;
+
+    /// <summary>是否已预置 Keyshotvv 23 个监控品种到自选股。</summary>
+    public bool WatchlistSeeded { get; set; }
+
+    /// <summary>是否在 K 线图上标注 Hyperliquid 钱包监控信号。</summary>
+    public bool ShowWalletSignals { get; set; } = true;
+
+    /// <summary>高优钱包信号（首仓/反手/清仓/TP·SL）触发 macOS 系统通知与声音提醒。</summary>
+    public bool WalletSystemNotify { get; set; } = true;
+
+    /// <summary>Hyperliquid 钱包监控列表（格式：address:label）。</summary>
+    public List<string> WalletWatchAddresses { get; set; } = new()
+    {
+        "0xab18e2c525025d7d447f9a5ac236ed0d85735ddc:JadeCap",
+    };
+
     /// <summary>Períodos favoritos: los que se ven en la barra del gráfico (el resto, en su selector).</summary>
     public List<string> FavoritePeriods { get; set; } = new() { "M1", "M5", "M15", "H1", "H4", "Daily" };
 
@@ -261,6 +282,11 @@ public sealed class AppSettings
                 s.Brackets ??= new();
                 s.Hotkeys ??= new();
                 s.DrawingDefaults ??= new();
+                s.Favorites ??= new();
+                s.WalletWatchAddresses ??= new();
+                if (s.WalletWatchAddresses.Count == 0)
+                    s.WalletWatchAddresses.Add("0xab18e2c525025d7d447f9a5ac236ed0d85735ddc:JadeCap");
+                SeedWatchlistIfNeeded(s);
                 return s;
             }
         }
@@ -269,7 +295,52 @@ public sealed class AppSettings
             // archivo dañado: valores por defecto
         }
 
-        return new AppSettings();
+        var fresh = new AppSettings();
+        SeedWatchlistIfNeeded(fresh);
+        return fresh;
+    }
+
+    private static void SeedWatchlistIfNeeded(AppSettings s)
+    {
+        var defaultKeys = TradingHub.Feeds.MarketWatch.MarketWatchFeed.DefaultWatchlist
+            .Select(x => $"{TradingHub.Feeds.MarketWatch.MarketWatchFeed.FeedId}:{x.Symbol}")
+            .ToList();
+
+        if (!s.WatchlistSeeded)
+        {
+            var ordered = new List<string>(defaultKeys);
+            var existing = new HashSet<string>(ordered, StringComparer.OrdinalIgnoreCase);
+            foreach (var fav in s.Favorites)
+            {
+                if (existing.Add(fav)) ordered.Add(fav);
+            }
+
+            s.Favorites = ordered;
+            s.WatchlistSeeded = true;
+            if (s.WatchOnlyMode)
+            {
+                s.ShowSidePanel = false;
+                s.ShowTicket = false;
+                s.ShowDom = false;
+                s.ShowTape = false;
+            }
+            s.Save();
+            return;
+        }
+
+        // 若 DefaultWatchlist 新增了品种（如 CL），自动按默认顺序补进 Favorites
+        var favSet = new HashSet<string>(s.Favorites, StringComparer.OrdinalIgnoreCase);
+        bool added = false;
+        for (int i = 0; i < defaultKeys.Count; i++)
+        {
+            var key = defaultKeys[i];
+            if (favSet.Contains(key)) continue;
+            int insertAt = Math.Min(i, s.Favorites.Count);
+            s.Favorites.Insert(insertAt, key);
+            favSet.Add(key);
+            added = true;
+        }
+        if (added) s.Save();
     }
 
     public void Save()
@@ -388,11 +459,17 @@ public sealed class AppServices
         }
         Catalog.ScanFolder(Path.Combine(AppContext.BaseDirectory, "Indicators"), "Extra");
         Catalog.ScanFolder(Path.Combine(AppPaths.Root, "Indicators"), "Extra");
+
+        WalletWatcher = new TradingHub.Feeds.WalletWatch.HyperliquidWalletWatcher(
+            Settings.WalletWatchAddresses,
+            Path.Combine(AppPaths.Root, "WalletWatch"));
+        if (Settings.ShowWalletSignals) WalletWatcher.Start();
     }
 
     public AppSettings Settings { get; } = AppSettings.Load();
     public ConnectionManager Connections { get; } = new();
     public MarketDataHub Hub { get; } = new();
+    public TradingHub.Feeds.WalletWatch.HyperliquidWalletWatcher WalletWatcher { get; }
 
     /// <summary>Condición de cada mercado (rango o tendencia y volatilidad), la misma medida que usan los filtros de contexto.</summary>
     internal MarketConditions Markets { get; }
@@ -587,6 +664,7 @@ public sealed class AppServices
             _closingDown = true;
             TradingHub.Strategies.LiveStrategyRunner.Started -= OnRunnerStarted;
             Sleep.Dispose();
+            WalletWatcher.Dispose();
             foreach (var r in Runners) r.Stop(flatten: false);
             foreach (var b in _realBrokers.Values) (b as IDisposable)?.Dispose();
             foreach (var rs in _rithmicSessions.Values) rs.Dispose();

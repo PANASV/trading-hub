@@ -128,9 +128,12 @@ internal sealed class ChartToolbar : UserControl
         right.Children.Add(Ui.Button(L.T("Indicadores"), MaterialIconKind.FunctionVariant, () => _host.OpenIndicators(_chart)));
         right.Children.Add(Ui.IconButton(MaterialIconKind.ViewColumnOutline, L.T("Editar footprint (columnas)"), () => _host.OpenFootprintEditor(_chart)));
         right.Children.Add(Ui.IconButton(MaterialIconKind.PaletteOutline, L.T("Configuración del gráfico: colores del fondo, las velas, los ejes…"), () => _host.OpenChartSettings(_chart)));
-        Button? strategies = null;
-        strategies = Ui.IconButton(MaterialIconKind.RobotOutline, L.T("Estrategias en el gráfico: marcan dónde entran y salen (historia y en vivo), solo visuales o ejecutando en una cuenta"), () => _host.ShowStrategyMenu(_chart, strategies!));
-        right.Children.Add(strategies);
+        if (!_host.Services.Settings.WatchOnlyMode)
+        {
+            Button? strategies = null;
+            strategies = Ui.IconButton(MaterialIconKind.RobotOutline, L.T("Estrategias en el gráfico: marcan dónde entran y salen (historia y en vivo), solo visuales o ejecutando en una cuenta"), () => _host.ShowStrategyMenu(_chart, strategies!));
+            right.Children.Add(strategies);
+        }
         Button? templates = null;
         templates = Ui.IconButton(MaterialIconKind.BookmarkMultipleOutline, L.T("Plantillas de gráfico: guardar cómo se ve este gráfico (estilo, colores, indicadores) y aplicarlo a otros"), () => _host.ShowChartTemplates(_chart, templates!));
         right.Children.Add(templates);
