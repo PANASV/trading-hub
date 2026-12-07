@@ -713,8 +713,8 @@ public sealed class HyperliquidWalletWatcher : IDisposable
 
     private static string? AliasGroup(string baseSym) => baseSym switch
     {
-        "NQ" or "MNQ" or "NDX" or "NAS100" or "USTEC" => "NAS100",
-        "ES" or "MES" or "SPX" or "SP500" or "US500" => "SP500",
+        "NQ" or "MNQ" or "NDX" or "NAS100" or "USTEC" or "XYZ100" or "USA100" => "NAS100",
+        "ES" or "MES" or "SPX" or "SP500" or "US500" or "USA500" => "SP500",
         "YM" or "MYM" or "DJI" or "US30" => "US30",
         "RTY" or "M2K" or "US2000" => "US2000",
         "GC" or "MGC" or "GOLD" or "XAU" or "PAXG" => "GOLD",

@@ -44,15 +44,15 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
 
     public static readonly IReadOnlyList<MarketWatchItem> DefaultWatchlist = new MarketWatchItem[]
     {
-        // Futures (Yahoo)
-        new("MNQ", "futures", MarketWatchSource.Yahoo, "NQ=F", 0.25m, 1m, 2m, "CME", "Micro E-mini Nasdaq-100 (NQ=F)"),
+        // Futures (Hyperliquid xyz + Yahoo fallback for YM/RTY)
+        new("MNQ", "futures", MarketWatchSource.Hyperliquid, "xyz:XYZ100", 0.25m, 0.001m, 1m, "Hyperliquid", "Nasdaq-100 Perp (xyz:XYZ100)"),
         new("MYM", "futures", MarketWatchSource.Yahoo, "YM=F", 1m, 1m, 0.5m, "CBOT", "Micro E-mini Dow (YM=F)"),
-        new("MES", "futures", MarketWatchSource.Yahoo, "ES=F", 0.25m, 1m, 5m, "CME", "Micro E-mini S&P 500 (ES=F)"),
+        new("MES", "futures", MarketWatchSource.Hyperliquid, "xyz:SP500", 0.1m, 0.001m, 1m, "Hyperliquid", "S&P 500 Perp (xyz:SP500)"),
         new("M2K", "futures", MarketWatchSource.Yahoo, "RTY=F", 0.1m, 1m, 5m, "CME", "Micro E-mini Russell 2000 (RTY=F)"),
-        new("MGC", "futures", MarketWatchSource.Yahoo, "GC=F", 0.1m, 1m, 10m, "COMEX", "Micro Gold Futures (GC=F)"),
-        new("SIL", "futures", MarketWatchSource.Yahoo, "SI=F", 0.005m, 1m, 1000m, "COMEX", "Micro Silver Futures (SI=F)"),
+        new("MGC", "futures", MarketWatchSource.Hyperliquid, "xyz:GOLD", 0.1m, 0.001m, 1m, "Hyperliquid", "Gold Perp (xyz:GOLD)"),
+        new("SIL", "futures", MarketWatchSource.Hyperliquid, "xyz:SILVER", 0.001m, 0.01m, 1m, "Hyperliquid", "Silver Perp (xyz:SILVER)"),
         new("CL", "futures", MarketWatchSource.Hyperliquid, "xyz:CL", 0.01m, 0.01m, 1m, "Hyperliquid", "WTI Crude Oil Perp (xyz:CL)"),
-        new("NKD", "futures", MarketWatchSource.Yahoo, "NKD=F", 5m, 1m, 5m, "CME", "Nikkei 225 Futures (NKD=F)"),
+        new("NKD", "futures", MarketWatchSource.Hyperliquid, "xyz:JP225", 1m, 0.001m, 1m, "Hyperliquid", "Nikkei 225 Perp (xyz:JP225)"),
 
         // Crypto (Hyperliquid)
         new("BTC", "crypto", MarketWatchSource.Hyperliquid, "BTC", 0.1m, 0.0001m, 1m, "Hyperliquid", "Bitcoin Perp (HL)"),
