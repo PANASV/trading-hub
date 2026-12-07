@@ -786,16 +786,21 @@ public sealed class HyperliquidWalletWatcher : IDisposable
 
                 // 心跳任务
                 using var pingCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var pingToken = pingCts.Token;
                 var pingTask = Task.Run(async () =>
                 {
                     var pingBytes = Encoding.UTF8.GetBytes("{\"method\":\"ping\"}");
-                    while (!pingCts.Token.IsCancellationRequested && ws.State == WebSocketState.Open)
+                    try
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(25), pingCts.Token).ConfigureAwait(false);
-                        if (ws.State == WebSocketState.Open)
-                            await ws.SendAsync(pingBytes, WebSocketMessageType.Text, true, pingCts.Token).ConfigureAwait(false);
+                        while (!pingToken.IsCancellationRequested && ws.State == WebSocketState.Open)
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(25), pingToken).ConfigureAwait(false);
+                            if (ws.State == WebSocketState.Open)
+                                await ws.SendAsync(pingBytes, WebSocketMessageType.Text, true, pingToken).ConfigureAwait(false);
+                        }
                     }
-                }, pingCts.Token);
+                    catch { /* ignore cancellation/disposal */ }
+                }, pingToken);
 
                 var buf = new byte[16384];
                 using var ms = new MemoryStream();

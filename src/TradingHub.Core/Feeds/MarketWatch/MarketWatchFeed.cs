@@ -254,7 +254,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
             $"wss://stream.binance.com:9443/ws/{streamSym}@trade",
         };
         int attempt = 0;
-        long fallbackId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 8;
+        long liveId = 0;
         decimal lastPrice = 0;
 
         while (!ct.IsCancellationRequested)
@@ -293,13 +293,14 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
                     if (!root.TryGetProperty("p", out var pEl) || !root.TryGetProperty("q", out var qEl)) continue;
                     decimal price = inst.RoundPrice(ParseDec(pEl));
                     decimal qty = ParseDec(qEl);
-                    long tid = root.TryGetProperty("t", out var tEl) ? tEl.GetInt64() : ++fallbackId;
                     long timeMs = root.TryGetProperty("T", out var tmEl) ? tmEl.GetInt64() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var tradeTime = DateTimeOffset.FromUnixTimeMilliseconds(timeMs).UtcDateTime;
+                    long tid = HistoryBuilder.TimeId(tradeTime, ref liveId);
                     bool buyerIsMaker = root.TryGetProperty("m", out var mEl) && mEl.GetBoolean();
                     var side = buyerIsMaker ? TradeSide.Sell : TradeSide.Buy;
                     lastPrice = price;
 
-                    sink.OnTrades(inst, new[] { new Trade(tid, DateTimeOffset.FromUnixTimeMilliseconds(timeMs).UtcDateTime, price, qty, side) });
+                    sink.OnTrades(inst, new[] { new Trade(tid, tradeTime, price, qty, side) });
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -322,7 +323,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
                             var side = lastPrice == 0 || p >= lastPrice ? TradeSide.Buy : TradeSide.Sell;
                             lastPrice = p;
                             var now = DateTime.UtcNow;
-                            sink.OnTrades(inst, new[] { new Trade(HistoryBuilder.TimeId(now, ref fallbackId), now, p, Math.Max(inst.VolumeStep, 1m), side) });
+                            sink.OnTrades(inst, new[] { new Trade(HistoryBuilder.TimeId(now, ref liveId), now, p, Math.Max(inst.VolumeStep, 1m), side) });
                         }
                         sink.OnStatus(inst, FeedStatus.Connected, "Binance REST");
                     }
@@ -523,7 +524,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
     private async Task RunHyperliquidLiveAsync(Instrument inst, MarketWatchItem item, IMarketDataSink sink, CancellationToken ct)
     {
         int attempt = 0;
-        long fallbackId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 8;
+        long liveId = 0;
         decimal lastPrice = 0;
 
         while (!ct.IsCancellationRequested)
@@ -576,11 +577,12 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
                         decimal qty = ParseDec(szEl);
                         if (price <= 0 || qty <= 0) continue;
                         long timeMs = t.TryGetProperty("time", out var tmEl) ? tmEl.GetInt64() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        long tid = t.TryGetProperty("tid", out var tidEl) && tidEl.ValueKind == JsonValueKind.Number ? tidEl.GetInt64() : ++fallbackId;
+                        var tradeTime = DateTimeOffset.FromUnixTimeMilliseconds(timeMs).UtcDateTime;
+                        long tid = HistoryBuilder.TimeId(tradeTime, ref liveId);
                         string sideStr = t.TryGetProperty("side", out var sEl) ? (sEl.GetString() ?? "B") : "B";
                         var side = sideStr.Equals("B", StringComparison.OrdinalIgnoreCase) ? TradeSide.Buy : TradeSide.Sell;
                         lastPrice = price;
-                        batch.Add(new Trade(tid, DateTimeOffset.FromUnixTimeMilliseconds(timeMs).UtcDateTime, price, qty, side));
+                        batch.Add(new Trade(tid, tradeTime, price, qty, side));
                     }
 
                     if (batch.Count > 0) sink.OnTrades(inst, batch);
@@ -604,7 +606,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
                         {
                             var side = lastPrice == 0 || p >= lastPrice ? TradeSide.Buy : TradeSide.Sell;
                             lastPrice = p;
-                            sink.OnTrades(inst, new[] { new Trade(HistoryBuilder.TimeId(now, ref fallbackId), now, p, Math.Max(inst.VolumeStep, 1m), side) });
+                            sink.OnTrades(inst, new[] { new Trade(HistoryBuilder.TimeId(now, ref liveId), now, p, Math.Max(inst.VolumeStep, 1m), side) });
                         }
                     }
                 }
