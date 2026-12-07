@@ -11,6 +11,7 @@ public enum MarketWatchSource
 {
     Yahoo,
     Binance,
+    Hyperliquid,
 }
 
 public sealed record MarketWatchItem(
@@ -36,6 +37,8 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
     private const string BinanceVisionRest = "https://data-api.binance.vision";
     private const string BinanceMainRest = "https://api.binance.com";
     private const string YahooBase = "https://query1.finance.yahoo.com";
+    private const string HyperliquidRest = "https://api.hyperliquid.xyz/info";
+    private const string HyperliquidWs = "wss://api.hyperliquid.xyz/ws";
 
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -71,7 +74,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
         new("NVDA", "stock", MarketWatchSource.Yahoo, "NVDA", 0.01m, 1m, 1m, "NASDAQ", "NVIDIA Corp."),
         new("META", "stock", MarketWatchSource.Yahoo, "META", 0.01m, 1m, 1m, "NASDAQ", "Meta Platforms Inc."),
         new("TSLA", "stock", MarketWatchSource.Yahoo, "TSLA", 0.01m, 1m, 1m, "NASDAQ", "Tesla Inc."),
-        new("ANT", "stock", MarketWatchSource.Yahoo, "ANT", 0.01m, 1m, 1m, "NYSE", "ANT"),
+        new("ANT", "stock", MarketWatchSource.Hyperliquid, "xyz:ANT", 0.01m, 0.01m, 1m, "Hyperliquid", "ANT Perp (xyz:ANT)"),
     };
 
     private static readonly Dictionary<string, MarketWatchItem> BySymbol =
@@ -131,9 +134,12 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
     {
         var item = ResolveItem(instrument.Symbol);
         long lastId = fromId ?? 0;
-        var klines = item.Source == MarketWatchSource.Binance
-            ? await FetchBinanceKlinesAsync(item.SourceSymbol, "1m", fromUtc, toUtc, ct).ConfigureAwait(false)
-            : await FetchYahooKlinesAsync(item.SourceSymbol, 1, fromUtc, toUtc, ct).ConfigureAwait(false);
+        var klines = item.Source switch
+        {
+            MarketWatchSource.Binance => await FetchBinanceKlinesAsync(item.SourceSymbol, "1m", fromUtc, toUtc, ct).ConfigureAwait(false),
+            MarketWatchSource.Hyperliquid => await FetchHyperliquidKlinesAsync(item.SourceSymbol, "1m", fromUtc, toUtc, ct).ConfigureAwait(false),
+            _ => await FetchYahooKlinesAsync(item.SourceSymbol, 1, fromUtc, toUtc, ct).ConfigureAwait(false),
+        };
 
         if (klines.Count == 0)
         {
@@ -162,7 +168,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
     {
         var item = ResolveItem(instrument.Symbol);
         List<Kline> klines;
-        if (item.Source == MarketWatchSource.Binance)
+        if (item.Source is MarketWatchSource.Binance or MarketWatchSource.Hyperliquid)
         {
             string interval = minutes switch
             {
@@ -173,7 +179,9 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
                 >= 5 => "5m",
                 _ => "1m",
             };
-            klines = await FetchBinanceKlinesAsync(item.SourceSymbol, interval, fromUtc, toUtc, ct).ConfigureAwait(false);
+            klines = item.Source == MarketWatchSource.Binance
+                ? await FetchBinanceKlinesAsync(item.SourceSymbol, interval, fromUtc, toUtc, ct).ConfigureAwait(false)
+                : await FetchHyperliquidKlinesAsync(item.SourceSymbol, interval, fromUtc, toUtc, ct).ConfigureAwait(false);
         }
         else
         {
@@ -188,7 +196,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
     public async Task<DateTime?> LastTradeTimeAsync(Instrument instrument, CancellationToken ct)
     {
         var item = ResolveItem(instrument.Symbol);
-        if (item.Source == MarketWatchSource.Binance)
+        if (item.Source is MarketWatchSource.Binance or MarketWatchSource.Hyperliquid)
             return DateTime.UtcNow;
 
         if (_lastTradeCache.TryGetValue(item.Symbol, out var cached) && (DateTime.UtcNow - cached) < TimeSpan.FromMinutes(2))
@@ -225,6 +233,8 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
         var cts = new CancellationTokenSource();
         if (item.Source == MarketWatchSource.Binance)
             _ = Task.Run(() => RunBinanceLiveAsync(instrument, item, sink, cts.Token), cts.Token);
+        else if (item.Source == MarketWatchSource.Hyperliquid)
+            _ = Task.Run(() => RunHyperliquidLiveAsync(instrument, item, sink, cts.Token), cts.Token);
         else
             _ = Task.Run(() => RunYahooLiveAsync(instrument, item, sink, cts.Token), cts.Token);
 
@@ -438,7 +448,29 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
                 catch { /* ignore */ }
             }
 
-            // 2) Yahoo 品种并发拉取最新报价（限并发 6）
+            // 2.5) Hyperliquid 品种报价（最近 24h 1h 蜡烛）
+            var hlItems = DefaultWatchlist.Where(x => x.Source == MarketWatchSource.Hyperliquid).ToList();
+            foreach (var item in hlItems)
+            {
+                try
+                {
+                    var now = DateTime.UtcNow;
+                    var ks = await FetchHyperliquidKlinesAsync(item.SourceSymbol, "1h", now.AddHours(-25), now.AddMinutes(1), ct).ConfigureAwait(false);
+                    if (ks.Count > 0)
+                    {
+                        decimal open24 = ks[0].Open;
+                        decimal last = ks[^1].Close;
+                        decimal high = ks.Max(k => k.High);
+                        decimal low = ks.Min(k => k.Low);
+                        decimal vol = ks.Sum(k => k.Volume);
+                        decimal pct = open24 > 0 ? Math.Round((last - open24) / open24 * 100m, 2) : 0m;
+                        map[item.Symbol] = new TickerStats(item.Symbol, last, pct, vol, high, low);
+                    }
+                }
+                catch { /* ignore */ }
+            }
+
+            // 3) Yahoo 品种并发拉取最新报价（限并发 6）
             var yahooItems = DefaultWatchlist.Where(x => x.Source == MarketWatchSource.Yahoo).ToList();
             using var gate = new SemaphoreSlim(6);
             var tasks = yahooItems.Select(async item =>
@@ -481,6 +513,144 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
     }
 
     // ===================================================================== REST Helpers
+
+    private async Task RunHyperliquidLiveAsync(Instrument inst, MarketWatchItem item, IMarketDataSink sink, CancellationToken ct)
+    {
+        int attempt = 0;
+        long fallbackId = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 8;
+        decimal lastPrice = 0;
+
+        while (!ct.IsCancellationRequested)
+        {
+            sink.OnStatus(inst, attempt == 0 ? FeedStatus.Connecting : FeedStatus.Reconnecting, "Hyperliquid WS");
+            attempt++;
+            try
+            {
+                using var ws = new ClientWebSocket();
+                ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(25);
+                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                connectCts.CancelAfter(TimeSpan.FromSeconds(12));
+                await ws.ConnectAsync(new Uri(HyperliquidWs), connectCts.Token).ConfigureAwait(false);
+
+                var sub = JsonSerializer.Serialize(new
+                {
+                    method = "subscribe",
+                    subscription = new { type = "trades", coin = item.SourceSymbol },
+                });
+                await ws.SendAsync(Encoding.UTF8.GetBytes(sub), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+                sink.OnStatus(inst, FeedStatus.Connected, "Hyperliquid");
+                attempt = 0;
+
+                var buf = new byte[16384];
+                using var ms = new MemoryStream();
+                while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+                {
+                    ms.SetLength(0);
+                    WebSocketReceiveResult r;
+                    do
+                    {
+                        r = await ws.ReceiveAsync(buf, ct).ConfigureAwait(false);
+                        if (r.MessageType == WebSocketMessageType.Close) break;
+                        ms.Write(buf, 0, r.Count);
+                    } while (!r.EndOfMessage);
+
+                    if (r.MessageType == WebSocketMessageType.Close) break;
+                    if (ms.Length == 0) continue;
+
+                    using var doc = JsonDocument.Parse(ms.GetBuffer().AsMemory(0, (int)ms.Length));
+                    var root = doc.RootElement;
+                    if (!root.TryGetProperty("channel", out var chEl) || chEl.GetString() != "trades") continue;
+                    if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) continue;
+
+                    var batch = new List<Trade>();
+                    foreach (var t in data.EnumerateArray())
+                    {
+                        if (!t.TryGetProperty("px", out var pxEl) || !t.TryGetProperty("sz", out var szEl)) continue;
+                        decimal price = inst.RoundPrice(ParseDec(pxEl));
+                        decimal qty = ParseDec(szEl);
+                        if (price <= 0 || qty <= 0) continue;
+                        long timeMs = t.TryGetProperty("time", out var tmEl) ? tmEl.GetInt64() : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        long tid = t.TryGetProperty("tid", out var tidEl) && tidEl.ValueKind == JsonValueKind.Number ? tidEl.GetInt64() : ++fallbackId;
+                        string sideStr = t.TryGetProperty("side", out var sEl) ? (sEl.GetString() ?? "B") : "B";
+                        var side = sideStr.Equals("B", StringComparison.OrdinalIgnoreCase) ? TradeSide.Buy : TradeSide.Sell;
+                        lastPrice = price;
+                        batch.Add(new Trade(tid, DateTimeOffset.FromUnixTimeMilliseconds(timeMs).UtcDateTime, price, qty, side));
+                    }
+
+                    if (batch.Count > 0) sink.OnTrades(inst, batch);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                sink.OnStatus(inst, FeedStatus.Reconnecting, $"Hyperliquid WS: {ex.Message}");
+                try
+                {
+                    var now = DateTime.UtcNow;
+                    var ks = await FetchHyperliquidKlinesAsync(item.SourceSymbol, "1m", now.AddMinutes(-3), now.AddMinutes(1), ct).ConfigureAwait(false);
+                    if (ks.Count > 0)
+                    {
+                        decimal p = inst.RoundPrice(ks[^1].Close);
+                        if (p > 0 && p != lastPrice)
+                        {
+                            var side = lastPrice == 0 || p >= lastPrice ? TradeSide.Buy : TradeSide.Sell;
+                            lastPrice = p;
+                            sink.OnTrades(inst, new[] { new Trade(HistoryBuilder.TimeId(now, ref fallbackId), now, p, Math.Max(inst.VolumeStep, 1m), side) });
+                        }
+                    }
+                }
+                catch { /* ignore */ }
+
+                try { await Task.Delay(TimeSpan.FromSeconds(Math.Min(15, 2 + attempt * 2)), ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
+    private async Task<List<Kline>> FetchHyperliquidKlinesAsync(string coin, string interval, DateTime fromUtc, DateTime toUtc, CancellationToken ct)
+    {
+        var result = new List<Kline>();
+        long startMs = new DateTimeOffset(DateTime.SpecifyKind(fromUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+        long endMs = new DateTimeOffset(DateTime.SpecifyKind(toUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+        if (endMs <= startMs) return result;
+
+        // Hyperliquid 单次 candleSnapshot 最多返回 ~5000 根，按时间跨度安全分段
+        var payload = JsonSerializer.Serialize(new
+        {
+            type = "candleSnapshot",
+            req = new { coin, interval, startTime = startMs, endTime = endMs },
+        });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var resp = await _http.PostAsync(HyperliquidRest, content, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) return result;
+        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return result;
+
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            if (!row.TryGetProperty("t", out var tEl) ||
+                !row.TryGetProperty("o", out var oEl) ||
+                !row.TryGetProperty("h", out var hEl) ||
+                !row.TryGetProperty("l", out var lEl) ||
+                !row.TryGetProperty("c", out var cEl))
+                continue;
+            long openMs = tEl.GetInt64();
+            decimal o = ParseDec(oEl);
+            decimal h = ParseDec(hEl);
+            decimal l = ParseDec(lEl);
+            decimal c = ParseDec(cEl);
+            decimal v = row.TryGetProperty("v", out var vEl) ? ParseDec(vEl) : 1m;
+            if (o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+            result.Add(new Kline(openMs, o, h, l, c, Math.Max(1m, v), 0m, false));
+        }
+
+        result.Sort((a, b) => a.OpenTimeMs.CompareTo(b.OpenTimeMs));
+        return result;
+    }
 
     private async Task<List<Kline>> FetchBinanceKlinesAsync(string sourceSymbol, string interval, DateTime fromUtc, DateTime toUtc, CancellationToken ct)
     {
