@@ -51,14 +51,14 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
         new("M2K", "futures", MarketWatchSource.Yahoo, "RTY=F", 0.1m, 1m, 5m, "CME", "Micro E-mini Russell 2000 (RTY=F)"),
         new("MGC", "futures", MarketWatchSource.Yahoo, "GC=F", 0.1m, 1m, 10m, "COMEX", "Micro Gold Futures (GC=F)"),
         new("SIL", "futures", MarketWatchSource.Yahoo, "SI=F", 0.005m, 1m, 1000m, "COMEX", "Micro Silver Futures (SI=F)"),
-        new("CL", "futures", MarketWatchSource.Yahoo, "CL=F", 0.01m, 1m, 1000m, "NYMEX", "WTI Crude Oil Futures (CL=F)"),
+        new("CL", "futures", MarketWatchSource.Hyperliquid, "xyz:CL", 0.01m, 0.01m, 1m, "Hyperliquid", "WTI Crude Oil Perp (xyz:CL)"),
         new("NKD", "futures", MarketWatchSource.Yahoo, "NKD=F", 5m, 1m, 5m, "CME", "Nikkei 225 Futures (NKD=F)"),
 
-        // Crypto (Binance)
-        new("BTC", "crypto", MarketWatchSource.Binance, "BTCUSDT", 0.01m, 0.0001m, 1m, "Binance", "Bitcoin / USDT"),
-        new("ETH", "crypto", MarketWatchSource.Binance, "ETHUSDT", 0.01m, 0.001m, 1m, "Binance", "Ethereum / USDT"),
-        new("HYPE", "crypto", MarketWatchSource.Binance, "HYPEUSDT", 0.001m, 0.01m, 1m, "Binance", "Hyperliquid / USDT"),
-        new("SOL", "crypto", MarketWatchSource.Binance, "SOLUSDT", 0.01m, 0.01m, 1m, "Binance", "Solana / USDT"),
+        // Crypto (Hyperliquid)
+        new("BTC", "crypto", MarketWatchSource.Hyperliquid, "BTC", 0.1m, 0.0001m, 1m, "Hyperliquid", "Bitcoin Perp (HL)"),
+        new("ETH", "crypto", MarketWatchSource.Hyperliquid, "ETH", 0.01m, 0.001m, 1m, "Hyperliquid", "Ethereum Perp (HL)"),
+        new("HYPE", "crypto", MarketWatchSource.Hyperliquid, "HYPE", 0.001m, 0.01m, 1m, "Hyperliquid", "Hyperliquid Perp (HL)"),
+        new("SOL", "crypto", MarketWatchSource.Hyperliquid, "SOL", 0.01m, 0.01m, 1m, "Hyperliquid", "Solana Perp (HL)"),
 
         // Forex (Yahoo)
         new("EURUSD", "forex", MarketWatchSource.Yahoo, "EURUSD=X", 0.0001m, 1000m, 1m, "FX", "Euro / US Dollar"),
@@ -66,14 +66,14 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
         new("USDJPY", "forex", MarketWatchSource.Yahoo, "USDJPY=X", 0.001m, 1000m, 1m, "FX", "US Dollar / Japanese Yen"),
         new("AUDUSD", "forex", MarketWatchSource.Yahoo, "AUDUSD=X", 0.0001m, 1000m, 1m, "FX", "Australian Dollar / US Dollar"),
 
-        // Stocks (Yahoo)
-        new("AAPL", "stock", MarketWatchSource.Yahoo, "AAPL", 0.01m, 1m, 1m, "NASDAQ", "Apple Inc."),
-        new("MSFT", "stock", MarketWatchSource.Yahoo, "MSFT", 0.01m, 1m, 1m, "NASDAQ", "Microsoft Corp."),
-        new("GOOGL", "stock", MarketWatchSource.Yahoo, "GOOGL", 0.01m, 1m, 1m, "NASDAQ", "Alphabet Inc."),
-        new("AMZN", "stock", MarketWatchSource.Yahoo, "AMZN", 0.01m, 1m, 1m, "NASDAQ", "Amazon.com Inc."),
-        new("NVDA", "stock", MarketWatchSource.Yahoo, "NVDA", 0.01m, 1m, 1m, "NASDAQ", "NVIDIA Corp."),
-        new("META", "stock", MarketWatchSource.Yahoo, "META", 0.01m, 1m, 1m, "NASDAQ", "Meta Platforms Inc."),
-        new("TSLA", "stock", MarketWatchSource.Yahoo, "TSLA", 0.01m, 1m, 1m, "NASDAQ", "Tesla Inc."),
+        // Stocks (Hyperliquid xyz)
+        new("AAPL", "stock", MarketWatchSource.Hyperliquid, "xyz:AAPL", 0.01m, 0.01m, 1m, "Hyperliquid", "Apple Perp (xyz:AAPL)"),
+        new("MSFT", "stock", MarketWatchSource.Hyperliquid, "xyz:MSFT", 0.01m, 0.01m, 1m, "Hyperliquid", "Microsoft Perp (xyz:MSFT)"),
+        new("GOOGL", "stock", MarketWatchSource.Hyperliquid, "xyz:GOOGL", 0.01m, 0.01m, 1m, "Hyperliquid", "Alphabet Perp (xyz:GOOGL)"),
+        new("AMZN", "stock", MarketWatchSource.Hyperliquid, "xyz:AMZN", 0.01m, 0.01m, 1m, "Hyperliquid", "Amazon Perp (xyz:AMZN)"),
+        new("NVDA", "stock", MarketWatchSource.Hyperliquid, "xyz:NVDA", 0.01m, 0.01m, 1m, "Hyperliquid", "NVIDIA Perp (xyz:NVDA)"),
+        new("META", "stock", MarketWatchSource.Hyperliquid, "xyz:META", 0.01m, 0.01m, 1m, "Hyperliquid", "Meta Perp (xyz:META)"),
+        new("TSLA", "stock", MarketWatchSource.Hyperliquid, "xyz:TSLA", 0.01m, 0.01m, 1m, "Hyperliquid", "Tesla Perp (xyz:TSLA)"),
         new("ANT", "stock", MarketWatchSource.Hyperliquid, "xyz:ANT", 0.01m, 0.01m, 1m, "Hyperliquid", "ANT Perp (xyz:ANT)"),
     };
 
@@ -448,26 +448,32 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
                 catch { /* ignore */ }
             }
 
-            // 2.5) Hyperliquid 品种报价（最近 24h 1h 蜡烛）
+            // 2.5) Hyperliquid 品种并发拉取 24h 报价（限并发 6）
             var hlItems = DefaultWatchlist.Where(x => x.Source == MarketWatchSource.Hyperliquid).ToList();
-            foreach (var item in hlItems)
+            using (var hlGate = new SemaphoreSlim(6))
             {
-                try
+                var hlTasks = hlItems.Select(async item =>
                 {
-                    var now = DateTime.UtcNow;
-                    var ks = await FetchHyperliquidKlinesAsync(item.SourceSymbol, "1h", now.AddHours(-25), now.AddMinutes(1), ct).ConfigureAwait(false);
-                    if (ks.Count > 0)
+                    await hlGate.WaitAsync(ct).ConfigureAwait(false);
+                    try
                     {
-                        decimal open24 = ks[0].Open;
-                        decimal last = ks[^1].Close;
-                        decimal high = ks.Max(k => k.High);
-                        decimal low = ks.Min(k => k.Low);
-                        decimal vol = ks.Sum(k => k.Volume);
-                        decimal pct = open24 > 0 ? Math.Round((last - open24) / open24 * 100m, 2) : 0m;
-                        map[item.Symbol] = new TickerStats(item.Symbol, last, pct, vol, high, low);
+                        var now = DateTime.UtcNow;
+                        var ks = await FetchHyperliquidKlinesAsync(item.SourceSymbol, "1h", now.AddHours(-25), now.AddMinutes(1), ct).ConfigureAwait(false);
+                        if (ks.Count > 0)
+                        {
+                            decimal open24 = ks[0].Open;
+                            decimal last = ks[^1].Close;
+                            decimal high = ks.Max(k => k.High);
+                            decimal low = ks.Min(k => k.Low);
+                            decimal vol = ks.Sum(k => k.Volume);
+                            decimal pct = open24 > 0 ? Math.Round((last - open24) / open24 * 100m, 2) : 0m;
+                            map[item.Symbol] = new TickerStats(item.Symbol, last, pct, vol, high, low);
+                        }
                     }
-                }
-                catch { /* ignore */ }
+                    catch { /* ignore */ }
+                    finally { hlGate.Release(); }
+                });
+                await Task.WhenAll(hlTasks).ConfigureAwait(false);
             }
 
             // 3) Yahoo 品种并发拉取最新报价（限并发 6）
