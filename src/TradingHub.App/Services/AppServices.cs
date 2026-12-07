@@ -154,7 +154,7 @@ public sealed class AppSettings
     public bool LidClosedOnlyOnPower { get; set; } = true;
     public double WindowWidth { get; set; } = 1600;
     public double WindowHeight { get; set; } = 960;
-    public List<string> Favorites { get; set; } = new() { "binance-futures:BTCUSDT", "binance-futures:ETHUSDT", "sim:SIM-BTC" };
+    public List<string> Favorites { get; set; } = new();
 
     /// <summary>专注看盘模式：暂时隐藏回测与实盘交易模块（设为 false 可随时恢复）。</summary>
     public bool WatchOnlyMode { get; set; } = true;
