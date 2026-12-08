@@ -59,6 +59,7 @@ public sealed class MarketWatchFeed : IMarketDataFeed, IKlineHistory, ISessionAw
         new("ETH", "crypto", MarketWatchSource.Hyperliquid, "ETH", 0.01m, 0.001m, 1m, "Hyperliquid", "Ethereum Perp (HL)"),
         new("HYPE", "crypto", MarketWatchSource.Hyperliquid, "HYPE", 0.001m, 0.01m, 1m, "Hyperliquid", "Hyperliquid Perp (HL)"),
         new("SOL", "crypto", MarketWatchSource.Hyperliquid, "SOL", 0.01m, 0.01m, 1m, "Hyperliquid", "Solana Perp (HL)"),
+        new("ZEC", "crypto", MarketWatchSource.Hyperliquid, "ZEC", 0.01m, 0.01m, 1m, "Hyperliquid", "Zcash Perp (HL)"),
 
         // Forex (Yahoo)
         new("EURUSD", "forex", MarketWatchSource.Yahoo, "EURUSD=X", 0.0001m, 1000m, 1m, "FX", "Euro / US Dollar"),
